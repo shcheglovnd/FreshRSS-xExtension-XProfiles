@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4 — 2026-11-01
+
+* Fixed: since 2026-10-30, every profile reported “no posts found”. X changed the kind of the stream message that carries the timeline from `"GraphQLRequestStream.Completed"` to a number; the timeline itself is unchanged. The parser no longer depends on that name.
+* Regression checks cover both message kinds.
+
 ## 0.1.3 — 2026-10-17
 
 * Fixed: X changed the embedded timeline transport to a JSON string inside `Result.Ok.value`, causing new subscriptions and existing feeds to report “no posts found”. Both the original object format and the JSON-string format are now supported.

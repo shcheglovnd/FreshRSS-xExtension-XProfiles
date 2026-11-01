@@ -14,10 +14,12 @@ function check(bool $condition, string $message): void {
 	}
 }
 
-function page(mixed $value): string {
+/** A profile page; the stream message's kind was "GraphQLRequestStream.Completed" until 2026-10-30, then 1. */
+function page(mixed $value, int|string $kind = 1): string {
 	$encoded = json_encode($value, JSON_THROW_ON_ERROR | JSON_HEX_TAG);
-	return '<script>unrelated()</script><script>($R=>$R[19].next($R[21]={kind:"GraphQLRequestStream.Completed",'
-		. 'requestId:1,result:$R[22]={kind:"Result.Ok",value:' . $encoded . '}}))($R["tsr"])</script>';
+	return '<script>unrelated()</script><script>($R=>$R[19].next($R[21]={kind:' . json_encode($kind, JSON_THROW_ON_ERROR) . ','
+		. 'requestId:1,key:"wxqk{\\"count\\":20,\\"screenName\\":\\"example\\"}",'
+		. 'result:$R[22]={kind:"Result.Ok",value:' . $encoded . '}}))($R["tsr"]);document.currentScript.remove()</script>';
 }
 
 $author = ['core' => ['name' => 'Example', 'screen_name' => 'example'],
@@ -49,6 +51,8 @@ check(str_contains($post['html'], 'https://pbs.twimg.com/photo.jpg?name=large'),
 
 $json = XProfilesPage::parse(page(json_encode($payload, JSON_THROW_ON_ERROR)), 'example');
 check($json === $object, 'JSON-string transport must produce the same feed as object transport');
+$named = XProfilesPage::parse(page(json_encode($payload, JSON_THROW_ON_ERROR), 'GraphQLRequestStream.Completed'), 'example');
+check($named === $object, 'The former message kind must still parse');
 // Literal Unicode, quotes, newlines and backslashes pass through two encoding layers.
 $unicode = XProfilesPage::parse(page(json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)), 'example');
 check($unicode === $object, 'Literal Unicode in JSON transport must survive decoding');

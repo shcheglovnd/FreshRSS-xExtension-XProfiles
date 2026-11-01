@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * X renders that page on the server and embeds the GraphQL response for the profile timeline (the
  * latest original posts, currently about five) in a <script>, serialised by seroval as a JavaScript
- * object literal: `($R=>$R[43].next($R[45]={kind:"GraphQLRequestStream.Completed",…}))($R["tsr"])`.
+ * object literal: `($R=>$R[21].next($R[23]={kind:1,…,result:$R[24]={kind:"Result.Ok",value:…}}))($R["tsr"])`.
  * This class decodes that literal and turns each post into plain data with ready-to-use HTML.
  *
  * Independent of FreshRSS, so it can be tested on saved pages.
@@ -64,7 +64,8 @@ final class XProfilesPage {
 	private function read(string $html, string $user): ?array {
 		$instructions = null;
 		foreach (self::scripts($html) as $script) {
-			if (!str_contains($script, 'GraphQLRequestStream.Completed')
+			// The message's own kind is not checked: X changed it from "GraphQLRequestStream.Completed" to 1.
+			if (!str_contains($script, 'Result.Ok')
 				|| preg_match('/^\(\$R=>\$R\[\d+\]\.next\(/', $script, $start) !== 1) {
 				continue;
 			}
@@ -321,7 +322,7 @@ final class XProfilesPage {
 	}
 
 	/**
-	 * Timeline instructions from a decoded `GraphQLRequestStream.Completed` message, or null.
+	 * Timeline instructions from a decoded stream message, or null.
 	 * @return array<mixed>|null
 	 */
 	private static function findTimeline(mixed $node, int $depth = 0): ?array {
