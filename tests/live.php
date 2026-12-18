@@ -155,7 +155,7 @@ foreach ($profiles as $profile) {
 			}
 			$failed = true;
 			$summary .= "| [@$profile]($url) | Failed: " . str_replace(["\r", "\n", '|'], [' ', ' ', '\\|'], $message) . " |\n";
-			if (getenv('GITHUB_ACTIONS') === 'true') {
+			if (!$captureOnly && getenv('GITHUB_ACTIONS') === 'true') {
 				echo '::error title=X profile check failed::@' . $profile . ': '
 					. str_replace(['%', "\r", "\n"], ['%25', '%0D', '%0A'], $message) . "\n";
 			}
