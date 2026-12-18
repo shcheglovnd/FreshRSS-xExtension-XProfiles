@@ -65,11 +65,18 @@ final class XProfilesPage {
 		$instructions = null;
 		foreach (self::scripts($html) as $script) {
 			// The message's own kind is not checked: X changed it from "GraphQLRequestStream.Completed" to 1.
-			if (!str_contains($script, 'Result.Ok')
+			// The result kind also changed from "Result.Ok" to 0.
+			if ((!str_contains($script, 'Result.Ok') && !str_contains($script, 'instructions'))
 				|| preg_match('/^\(\$R=>\$R\[\d+\]\.next\(/', $script, $start) !== 1) {
 				continue;
 			}
 			$message = $this->decode($script, strlen($start[0]));
+			if (is_array($message) && is_array($message['result'] ?? null)
+				&& ($message['result']['kind'] ?? null) === 0
+				&& is_string($message['result']['value'] ?? null)) {
+				// Decode only this transport envelope; arbitrary strings in posts are never parsed.
+				$message['result']['value'] = json_decode($message['result']['value'], true, self::MAX_DEPTH);
+			}
 			$instructions = is_array($message) ? self::findTimeline($message) : null;
 			if ($instructions !== null) {
 				break;
@@ -90,6 +97,9 @@ final class XProfilesPage {
 			}
 			foreach ($entries as $entry) {
 				$tweet = is_array($entry) ? self::path($entry, ['content', 'content', 'tweet_results', 'result']) : null;
+				if (!is_array($tweet) && is_array($entry)) {
+					$tweet = self::path($entry, ['content', 'itemContent', 'tweet_results', 'result']);
+				}
 				if (is_array($tweet)) {
 					$tweets[] = $tweet;
 				}

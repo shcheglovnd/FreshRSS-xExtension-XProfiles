@@ -15,11 +15,11 @@ function check(bool $condition, string $message): void {
 }
 
 /** A profile page; the stream message's kind was "GraphQLRequestStream.Completed" until 2026-10-30, then 1. */
-function page(mixed $value, int|string $kind = 1): string {
+function page(mixed $value, int|string $kind = 1, int|string $resultKind = 'Result.Ok'): string {
 	$encoded = json_encode($value, JSON_THROW_ON_ERROR | JSON_HEX_TAG);
 	return '<script>unrelated()</script><script>($R=>$R[19].next($R[21]={kind:' . json_encode($kind, JSON_THROW_ON_ERROR) . ','
 		. 'requestId:1,key:"wxqk{\\"count\\":20,\\"screenName\\":\\"example\\"}",'
-		. 'result:$R[22]={kind:"Result.Ok",value:' . $encoded . '}}))($R["tsr"]);document.currentScript.remove()</script>';
+		. 'result:$R[22]={kind:' . json_encode($resultKind, JSON_THROW_ON_ERROR) . ',value:' . $encoded . '}}))($R["tsr"]);document.currentScript.remove()</script>';
 }
 
 $author = ['core' => ['name' => 'Example', 'screen_name' => 'example'],
@@ -67,5 +67,23 @@ check(XProfilesPage::parse(page('"{}"'), 'example') === null, 'Nested strings mu
 check(XProfilesPage::parse('<html>Log in</html>', 'example') === null, 'Login pages must fail cleanly');
 check(XProfilesPage::parse(str_replace('value:[]', 'value:(function(){throw new Error("executed")})()', page([])), 'example') === null,
 	'Unsupported JavaScript must never be evaluated');
+
+// Numeric result kind (0) and TimelineTimelineItem.itemContent entry layout.
+$itemEntry = ['content' => ['__typename' => 'TimelineTimelineItem', 'itemContent' => ['tweet_results' => ['result' => $tweet]]]];
+$itemPayload = ['data' => ['user_result_by_screen_name' => ['result' => ['profile_user_originals_timeline' => ['timeline' => [
+	'instructions' => [
+		['__typename' => 'TimelineClearCache'],
+		['__typename' => 'TimelineAddEntries', 'entries' => [$itemEntry]],
+		['__typename' => 'TimelinePinEntry', 'entry' => $itemEntry],
+	],
+]]]]]];
+$itemPayload['padding'] = str_repeat('x', 20000);
+$numeric = XProfilesPage::parse(page(json_encode($itemPayload, JSON_THROW_ON_ERROR), 1, 0), 'example');
+check($numeric === $object, 'Numeric result kind with itemContent entry must produce the same feed');
+check(XProfilesPage::parse(page('{broken "instructions"', 1, 0), 'example') === null, 'Malformed JSON with numeric result kind must fail cleanly');
+check(XProfilesPage::parse(page(json_encode(['kind' => 0, 'value' => json_encode($itemPayload, JSON_THROW_ON_ERROR)], JSON_THROW_ON_ERROR), 1, 0), 'example') === null,
+	'Nested kind:0 strings must not be decoded');
+check(XProfilesPage::parse(page(json_encode($itemPayload, JSON_THROW_ON_ERROR), 1, 1), 'example') === null,
+	'Unknown numeric result kind must not be decoded');
 
 echo "Parser transport and RSS regression checks passed\n";

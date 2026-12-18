@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 — 2026-12-18
+
+* Restored X profile parsing after the [live feed check failed](https://github.com/shcheglovnd/FreshRSS-xExtension-XProfiles/actions/runs/50389106817). Verified the repair against the captured profile pages and parser regression tests.
+
 ## 0.1.5 — 2026-12-18
 
 * Fixed profile timelines that X now marks with numeric success kind `0` and embeds posts under `itemContent`. The previous result and entry formats are still supported.
