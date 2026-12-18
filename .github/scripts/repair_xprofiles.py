@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -90,17 +91,26 @@ def propose(source, examples, feedback, api_key):
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
     )
-    try:
-        with urlopen(request, timeout=180) as response:
-            result = json.load(response)
-    except HTTPError as error:
-        raise SystemExit(f"Gemini API returned HTTP {error.code}. Check API key, model access and quota.") from None
-    except (URLError, TimeoutError):
-        raise SystemExit("Gemini API request did not complete.") from None
+    for delay in (5, 15, 0):
+        try:
+            with urlopen(request, timeout=180) as response:
+                result = json.load(response)
+                break
+        except HTTPError as error:
+            message = f"Gemini API returned HTTP {error.code}."
+            if not delay or error.code not in {408, 429, 500, 502, 503, 504}:
+                raise SystemExit(message) from None
+        except (URLError, TimeoutError):
+            message = "Gemini API request did not complete."
+            if not delay:
+                raise SystemExit(message) from None
+        print(f"{message} Retrying in {delay} seconds.", flush=True)
+        sleep(delay)
 
     candidate = next(iter(result.get("candidates", [])), {})
-    if candidate.get("finishReason") != "STOP":
-        raise ValueError("Gemini did not return a complete patch proposal.")
+    reason = candidate.get("finishReason", "NO_CANDIDATE")
+    if reason != "STOP":
+        raise ValueError(f"Gemini did not return a complete patch proposal ({reason}).")
     parts = candidate.get("content", {}).get("parts", [])
     files = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
     if not isinstance(files, dict) or set(files) != set(FILES) or any(
@@ -108,6 +118,7 @@ def propose(source, examples, feedback, api_key):
         for code in files.values()
     ):
         raise ValueError("Gemini did not return both PHP files.")
+    print(f"{MODEL} returned a complete patch proposal.", flush=True)
     return files
 
 
@@ -148,7 +159,7 @@ def repair(workspace, diagnostics, patch):
         print("No saved profile with public posts fails on this revision.")
         return
 
-    print(f"Reproduced parser failures for {len(examples)} profiles.")
+    print(f"Reproduced parser failures for {len(examples)} profiles.", flush=True)
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise SystemExit("Add the GEMINI_API_KEY repository secret to enable the repair.")
@@ -161,13 +172,14 @@ def repair(workspace, diagnostics, patch):
             shutil.copytree(workspace / folder, trial / folder)
         (trial / "tests/original-parser-tests.php").write_text(source["regression"], encoding="utf-8")
         for attempt in range(1, 3):
+            files = None
             try:
                 files = propose(source, list(examples.values()), feedback, api_key)
                 verify(trial, diagnostics, replays, files, source)
                 break
             except ValueError as error:
-                print(f"Proposal {attempt} did not pass verification.")
-                feedback = str(error)
+                print(f"Proposal {attempt}: {str(error).splitlines()[0]}", flush=True)
+                feedback = {"failure": str(error), "proposal": files}
         else:
             raise SystemExit("Gemini did not produce a verified repair after two attempts.")
 
