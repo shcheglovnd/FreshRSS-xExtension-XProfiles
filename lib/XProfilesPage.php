@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * X renders that page on the server and embeds the GraphQL response for the profile timeline (the
  * latest original posts, currently about five) in a <script>, serialised by seroval as a JavaScript
- * object literal: `($R=>$R[21].next($R[23]={kind:1,…,result:$R[24]={kind:0,value:…}}))($R["tsr"])`.
+ * object literal: `($R=>$R[21].next($R[23]={kind:1,…,result:$R[24]={kind:"Result.Ok",value:…}}))($R["tsr"])`.
  * This class decodes that literal and turns each post into plain data with ready-to-use HTML.
  *
  * Independent of FreshRSS, so it can be tested on saved pages.
@@ -64,20 +64,13 @@ final class XProfilesPage {
 	private function read(string $html, string $user): ?array {
 		$instructions = null;
 		foreach (self::scripts($html) as $script) {
-			if (preg_match('/^\(\$R=>\$R\[\d+\]\.next\(/', $script, $start) !== 1) {
+			// The message's own kind is not checked: X changed it from "GraphQLRequestStream.Completed" to 1.
+			if (!str_contains($script, 'Result.Ok')
+				|| preg_match('/^\(\$R=>\$R\[\d+\]\.next\(/', $script, $start) !== 1) {
 				continue;
 			}
 			$message = $this->decode($script, strlen($start[0]));
-			$result = is_array($message) ? ($message['result'] ?? null) : null;
-			// X has used both "Result.Ok" and 0 to mark successful responses.
-			if (!is_array($result) || !in_array($result['kind'] ?? null, ['Result.Ok', 0], true)) {
-				continue;
-			}
-			$payload = $result['value'] ?? null;
-			if (is_string($payload)) {
-				$payload = json_decode($payload, true, self::MAX_DEPTH);
-			}
-			$instructions = self::findTimeline($payload);
+			$instructions = is_array($message) ? self::findTimeline($message) : null;
 			if ($instructions !== null) {
 				break;
 			}
@@ -96,11 +89,7 @@ final class XProfilesPage {
 				$entries[] = $instruction['entry'];
 			}
 			foreach ($entries as $entry) {
-				if (!is_array($entry)) {
-					continue;
-				}
-				$tweet = self::path($entry, ['content', 'itemContent', 'tweet_results', 'result'])
-					?? self::path($entry, ['content', 'content', 'tweet_results', 'result']);
+				$tweet = is_array($entry) ? self::path($entry, ['content', 'content', 'tweet_results', 'result']) : null;
 				if (is_array($tweet)) {
 					$tweets[] = $tweet;
 				}
@@ -333,12 +322,17 @@ final class XProfilesPage {
 	}
 
 	/**
-	 * Timeline instructions from a decoded GraphQL response, or null.
+	 * Timeline instructions from a decoded stream message, or null.
 	 * @return array<mixed>|null
 	 */
 	private static function findTimeline(mixed $node, int $depth = 0): ?array {
 		if (!is_array($node) || $depth > 12) {
 			return null;
+		}
+		// X also sends Result.Ok.value as a JSON string instead of an embedded object.
+		// Decode only this transport envelope; arbitrary strings in posts are never parsed.
+		if (($node['kind'] ?? null) === 'Result.Ok' && is_string($node['value'] ?? null)) {
+			$node['value'] = json_decode($node['value'], true, self::MAX_DEPTH);
 		}
 		if (is_array($node['timeline'] ?? null) && is_array($node['timeline']['instructions'] ?? null)) {
 			return $node['timeline']['instructions'];
