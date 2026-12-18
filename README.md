@@ -114,8 +114,8 @@ Failed requests and responses without post data are retried twice. Captured publ
 and response metadata are available as diagnostic artifacts for 7 days.
 
 All jobs run on GitHub-hosted runners. Offline regression checks use the FreshRSS 1.30.0
-image, including on pull requests. A standard macOS runner captures the live pages for
-this repository's `main` branch on pushes, schedules and manual dispatches. A Linux job parses the saved responses
+image, including on pull requests. Live captures run on this repository's `main` branch
+on pushes, schedules and manual dispatches. A separate job parses the saved responses
 in a container with networking disabled. If every live request returns HTTP 403,
 GitHub records a warning and skips live validation and automatic release for that run.
 

@@ -37,8 +37,7 @@ jobs:
       github.repository == 'shcheglovnd/FreshRSS-xExtension-XProfiles' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
-    # The hosted macOS pool returns the public timeline pages for both test profiles.
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: xprofiles-live
@@ -50,19 +49,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
-        with:
-          php-version: '8.4'
-          extensions: curl
-          coverage: none
-          tools: none
-
       - name: Fetch X profile pages
         id: capture
-        env:
-          XPROFILES_DIAGNOSTICS_DIR: artifacts/live-check
         run: |
-          if php tests/live.php --capture; then
+          mkdir -p artifacts/live-check
+          if docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --env XPROFILES_DIAGNOSTICS_DIR=/diagnostics \
+            --volume "$PWD:/work:ro" --workdir /work \
+            --volume "$PWD/artifacts/live-check:/diagnostics" \
+            --entrypoint php freshrss/freshrss:1.30.0 tests/live.php --capture; then
             echo "captured=true" >> "$GITHUB_OUTPUT"
           elif jq -es 'length == 6 and all(.[]; .status == 403)' artifacts/live-check/*.json > /dev/null; then
             echo "::warning title=Live X validation unavailable::X returned HTTP 403 for all attempts on this runner."
