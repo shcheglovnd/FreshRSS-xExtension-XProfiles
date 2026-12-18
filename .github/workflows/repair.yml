@@ -67,8 +67,7 @@ jobs:
           attempt=$(jq -er '.run_attempt' <<< "$run")
           jobs=$(gh api "$run_api/attempts/$attempt/jobs")
           if ! jq -e '
-            any(.jobs[]; (.name == "Validate live X profiles" or .name == "Live X profiles on minis") and
-              any(.steps[]; .name == "Check live X profiles" and .conclusion == "failure"))
+            any(.jobs[].steps[]?; .name == "Check live X profiles" and .conclusion == "failure")
           ' <<< "$jobs" > /dev/null; then
             echo "The live X profile check did not fail."
             exit 0

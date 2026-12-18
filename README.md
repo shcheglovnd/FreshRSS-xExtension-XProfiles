@@ -113,14 +113,10 @@ valid RSS. No recent-post cutoff is used, so quiet accounts do not trigger false
 Failed requests and responses without post data are retried twice. Captured public profile pages
 and response metadata are available as diagnostic artifacts for 7 days.
 
-Offline regression checks run in the FreshRSS 1.30.0 image on GitHub-hosted runners, including
-on pull requests. X challenges GitHub-hosted IP addresses, so the dedicated
-`xprofiles-live` runner on minis captures the pages. GitHub-hosted runners parse and validate
-the saved responses in a container with networking disabled. The minis runner is isolated in
-a container without access to the host's files or Docker socket. Capture jobs
-accept only this repository's `main` branch on pushes, schedules and manual dispatches; a runner
-hook also rejects other events and refs before steps run. All external contributors require
-approval before their workflows can run.
+All jobs run on GitHub-hosted runners. Offline regression checks use the FreshRSS 1.30.0
+image, including on pull requests. Live captures run on this repository's `main` branch
+on pushes, schedules and manual dispatches. A separate job parses the saved responses
+in a container with networking disabled.
 
 To run the live check locally, use `php tests/live.php` (requires cURL, DOM and mbstring),
 or diagnose a saved response with `php tests/live.php --file page.html deepseek_ai`.

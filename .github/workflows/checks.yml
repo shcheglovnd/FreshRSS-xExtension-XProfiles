@@ -30,14 +30,14 @@ jobs:
           --entrypoint php freshrss/freshrss:1.30.0 tests/parser.php
 
   capture:
-    name: Capture live X profiles on minis
+    name: Capture live X profiles
     needs: regression
-    # The live runner accepts only this repository's trusted main branch, never PRs or forks.
+    # Fetch live pages only for this repository's main branch.
     if: >-
       github.repository == 'shcheglovnd/FreshRSS-xExtension-XProfiles' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
-    runs-on: [xprofiles-live]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
       group: xprofiles-live
@@ -48,9 +48,13 @@ jobs:
           persist-credentials: false
 
       - name: Fetch X profile pages
-        env:
-          XPROFILES_DIAGNOSTICS_DIR: artifacts/live-check
-        run: php tests/live.php --capture
+        run: |
+          mkdir -p artifacts/live-check
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --env XPROFILES_DIAGNOSTICS_DIR=/diagnostics \
+            --volume "$PWD:/work:ro" --workdir /work \
+            --volume "$PWD/artifacts/live-check:/diagnostics" \
+            --entrypoint php freshrss/freshrss:1.30.0 tests/live.php --capture
 
       - name: Save live-check diagnostics
         if: success() || failure()
