@@ -19,7 +19,11 @@ IMAGE = "freshrss/freshrss:1.30.0"
 FILES = {"parser": "lib/XProfilesPage.php", "regression": "tests/parser.php"}
 LIVE_PROFILES = {"Meta", "deepseek_ai"}
 INSTRUCTIONS = """Repair the FreshRSS X Profiles parser for the supplied failing pages.
-Return the complete PHP source for lib/XProfilesPage.php and tests/parser.php.
+Return small search-and-replace edits for lib/XProfilesPage.php (parser) and
+tests/parser.php (regression). For each edit, copy a unique source excerpt into
+old exactly, including indentation and newlines, and put its replacement into
+new. Apply edits in order, using the original source as the starting point.
+Use short, distinctive excerpts and leave unrelated source alone.
 Keep the change small and preserve all existing regression checks and formats.
 Add a synthetic test for the new format that fails with the old parser and
 passes with your fix. Preserve strict parsing of data without executing JavaScript.
@@ -76,6 +80,14 @@ def evidence_from(html):
 
 
 def propose(source, examples, feedback, api_key):
+    edit_schema = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+            "required": ["old", "new"],
+        },
+    }
     payload = {
         "systemInstruction": {"parts": [{"text": INSTRUCTIONS}]},
         "contents": [{"parts": [{"text": json.dumps({
@@ -83,11 +95,11 @@ def propose(source, examples, feedback, api_key):
         }, ensure_ascii=False)}]}],
         # Leaving thinkingConfig unset uses Gemini's automatic thinking.
         "generationConfig": {
-            "maxOutputTokens": 24_576,
+            "maxOutputTokens": 49_152,
             "responseMimeType": "application/json",
             "responseJsonSchema": {
                 "type": "object",
-                "properties": {key: {"type": "string"} for key in FILES},
+                "properties": {key: edit_schema for key in FILES},
                 "required": list(FILES),
             },
         },
@@ -118,13 +130,30 @@ def propose(source, examples, feedback, api_key):
     if reason != "STOP":
         raise ValueError(f"Gemini did not return a complete patch proposal ({reason}).")
     parts = candidate.get("content", {}).get("parts", [])
-    files = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
-    if not isinstance(files, dict) or set(files) != set(FILES) or any(
-        not isinstance(code, str) or not code.startswith("<?php\n") or "\0" in code or len(code) > 80_000
-        for code in files.values()
-    ):
-        raise ValueError("Gemini did not return both PHP files.")
+    edits = json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
+    files = apply_edits(source, edits)
     print(f"{MODEL} returned a complete patch proposal.", flush=True)
+    return files
+
+
+def apply_edits(source, edits):
+    if not isinstance(edits, dict) or set(edits) != set(FILES):
+        raise ValueError("Gemini did not return edits for both PHP files.")
+    files = source.copy()
+    for key, changes in edits.items():
+        if not isinstance(changes, list) or not 1 <= len(changes) <= 16:
+            raise ValueError(f"{key} needs between one and sixteen edits.")
+        for index, edit in enumerate(changes, start=1):
+            if not isinstance(edit, dict) or set(edit) != {"old", "new"}:
+                raise ValueError(f"{key} edit {index} needs an old and new excerpt.")
+            old, new = edit["old"], edit["new"]
+            if not isinstance(old, str) or not old or not isinstance(new, str) or old == new:
+                raise ValueError(f"{key} edit {index} is empty or invalid.")
+            if files[key].count(old) != 1:
+                raise ValueError(f"{key} edit {index} must match exactly one source excerpt.")
+            files[key] = files[key].replace(old, new, 1)
+        if not files[key].startswith("<?php\n") or "\0" in files[key] or len(files[key]) > 80_000:
+            raise ValueError(f"{key} edit produced invalid PHP source.")
     return files
 
 
