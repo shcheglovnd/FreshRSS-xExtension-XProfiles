@@ -14,12 +14,13 @@ function check(bool $condition, string $message): void {
 	}
 }
 
-/** A profile page; the stream message's kind was "GraphQLRequestStream.Completed" until 2026-10-30, then 1. */
-function page(mixed $value, int|string $kind = 1): string {
+/** A profile page with configurable stream message and result kinds. */
+function page(mixed $value, int|string $kind = 1, int|string $resultKind = 'Result.Ok'): string {
 	$encoded = json_encode($value, JSON_THROW_ON_ERROR | JSON_HEX_TAG);
 	return '<script>unrelated()</script><script>($R=>$R[19].next($R[21]={kind:' . json_encode($kind, JSON_THROW_ON_ERROR) . ','
 		. 'requestId:1,key:"wxqk{\\"count\\":20,\\"screenName\\":\\"example\\"}",'
-		. 'result:$R[22]={kind:"Result.Ok",value:' . $encoded . '}}))($R["tsr"]);document.currentScript.remove()</script>';
+		. 'result:$R[22]={kind:' . json_encode($resultKind, JSON_THROW_ON_ERROR) . ',value:'
+		. $encoded . '}}))($R["tsr"]);document.currentScript.remove()</script>';
 }
 
 $author = ['core' => ['name' => 'Example', 'screen_name' => 'example'],
@@ -51,6 +52,16 @@ check(str_contains($post['html'], 'https://pbs.twimg.com/photo.jpg?name=large'),
 
 $json = XProfilesPage::parse(page(json_encode($payload, JSON_THROW_ON_ERROR)), 'example');
 check($json === $object, 'JSON-string transport must produce the same feed as object transport');
+$numericResult = XProfilesPage::parse(page(json_encode($payload, JSON_THROW_ON_ERROR), resultKind: 0), 'example');
+check($numericResult === $object, 'Numeric success kind must produce the same feed as Result.Ok');
+$item = ['content' => ['__typename' => 'TimelineTimelineItem', 'itemContent' => $entry['content']['content']]];
+$currentPayload = $payload;
+$currentPayload['data']['user_result_by_screen_name']['result']['profile_user_originals_timeline']['timeline']['instructions'] = [
+	['__typename' => 'TimelineAddEntries', 'entries' => [$item]],
+	['__typename' => 'TimelinePinEntry', 'entry' => $item],
+];
+$current = XProfilesPage::parse(page(json_encode($currentPayload, JSON_THROW_ON_ERROR), resultKind: 0), 'example');
+check($current === $object, 'Posts in itemContent must produce the same feed as the former content field');
 $named = XProfilesPage::parse(page(json_encode($payload, JSON_THROW_ON_ERROR), 'GraphQLRequestStream.Completed'), 'example');
 check($named === $object, 'The former message kind must still parse');
 // Literal Unicode, quotes, newlines and backslashes pass through two encoding layers.
@@ -61,6 +72,7 @@ $xml = new DOMDocument();
 check($xml->loadXML(XProfilesRss::build($json), LIBXML_NONET), 'Generated RSS must be valid XML');
 check($xml->getElementsByTagName('item')->length === 1, 'RSS must contain the decoded post');
 check(XProfilesPage::parse(page('{broken JSON'), 'example') === null, 'Malformed JSON must fail cleanly');
+check(XProfilesPage::parse(page($payload, resultKind: 1), 'example') === null, 'Unknown result kinds must not produce a feed');
 check(XProfilesPage::parse(page('{"data":null}'), 'example') === null, 'Missing timeline must fail cleanly');
 check(XProfilesPage::parse(page('null'), 'example') === null, 'Scalar JSON must fail cleanly');
 check(XProfilesPage::parse(page('"{}"'), 'example') === null, 'Nested strings must not be decoded recursively');

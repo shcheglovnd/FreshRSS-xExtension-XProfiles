@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 — 2026-12-18
+
+* Fixed profile timelines that X now marks with numeric success kind `0` and embeds posts under `itemContent`. The previous result and entry formats are still supported.
+
 ## 0.1.4 — 2026-11-01
 
 * Fixed: since 2026-10-30, every profile reported “no posts found”. X changed the kind of the stream message that carries the timeline from `"GraphQLRequestStream.Completed"` to a number; the timeline itself is unchanged. The parser no longer depends on that name.
