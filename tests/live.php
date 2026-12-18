@@ -135,6 +135,9 @@ foreach ($profiles as $profile) {
 				}
 			}
 			if ($captureOnly) {
+				if (stripos($html, '/' . $profile . '/status/') === false && !str_contains($html, 'tweet_results')) {
+					throw new RuntimeException('The fetched page contains no timeline or post links');
+				}
 				echo "Captured @$profile: " . strlen($html) . " bytes\n";
 				$summary .= "| [@$profile]($url) | Captured |\n";
 				break;

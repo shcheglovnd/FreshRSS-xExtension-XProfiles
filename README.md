@@ -110,8 +110,8 @@ runs every day at **13:23 UTC**, on pushes to `main`, and manually through **Run
 It checks the real logged-out pages for **deepseek_ai** and **Meta**. Each must produce at least
 one post with content, author, a valid URL and date, and
 valid RSS. No recent-post cutoff is used, so quiet accounts do not trigger false alarms.
-Failed requests are retried twice. Captured public profile pages and response metadata are
-available as diagnostic artifacts for 7 days.
+Failed requests and responses without post data are retried twice. Captured public profile pages
+and response metadata are available as diagnostic artifacts for 7 days.
 
 Offline regression checks run in the FreshRSS 1.30.0 image on GitHub-hosted runners, including
 on pull requests. X challenges GitHub-hosted IP addresses, so the dedicated
