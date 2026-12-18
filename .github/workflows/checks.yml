@@ -42,19 +42,29 @@ jobs:
     concurrency:
       group: xprofiles-live
       cancel-in-progress: false
+    outputs:
+      captured: ${{ steps.capture.outputs.captured }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Fetch X profile pages
+        id: capture
         run: |
           mkdir -p artifacts/live-check
-          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+          if docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --env XPROFILES_DIAGNOSTICS_DIR=/diagnostics \
             --volume "$PWD:/work:ro" --workdir /work \
             --volume "$PWD/artifacts/live-check:/diagnostics" \
-            --entrypoint php freshrss/freshrss:1.30.0 tests/live.php --capture
+            --entrypoint php freshrss/freshrss:1.30.0 tests/live.php --capture; then
+            echo "captured=true" >> "$GITHUB_OUTPUT"
+          elif jq -es 'length == 6 and all(.[]; .status == 403)' artifacts/live-check/*.json > /dev/null; then
+            echo "::warning title=Live X validation unavailable::X returned HTTP 403 for all attempts on this runner."
+            echo "Live X validation skipped because X returned HTTP 403 for both profiles." >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit 1
+          fi
 
       - name: Save live-check diagnostics
         if: success() || failure()
@@ -68,6 +78,7 @@ jobs:
   live:
     name: Validate live X profiles
     needs: capture
+    if: needs.capture.outputs.captured == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

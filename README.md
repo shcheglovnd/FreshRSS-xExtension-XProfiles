@@ -116,7 +116,8 @@ and response metadata are available as diagnostic artifacts for 7 days.
 All jobs run on GitHub-hosted runners. Offline regression checks use the FreshRSS 1.30.0
 image, including on pull requests. Live captures run on this repository's `main` branch
 on pushes, schedules and manual dispatches. A separate job parses the saved responses
-in a container with networking disabled.
+in a container with networking disabled. If every live request returns HTTP 403,
+GitHub records a warning and skips live validation and automatic release for that run.
 
 To run the live check locally, use `php tests/live.php` (requires cURL, DOM and mbstring),
 or diagnose a saved response with `php tests/live.php --file page.html deepseek_ai`.
