@@ -130,6 +130,20 @@ GitHub can delay scheduled runs and automatically disables schedules in public r
 after 60 days without repository activity; see the
 [schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
+### Automated parser repairs
+
+After a failed scheduled live check, [Repair X Profiles parser](https://github.com/shcheglovnd/FreshRSS-xExtension-XProfiles/actions/workflows/repair.yml)
+replays the saved pages against the current parser. If a response with public posts still
+fails, Gemini Helium proposes a parser change and a synthetic regression test. A draft PR
+is created after the original and updated test suites and saved-page replays pass. The
+repair job skips runs while a repair PR is open.
+
+To enable model access, add `GEMINI_API_KEY` as a repository secret under
+[Settings → Secrets and variables → Actions](https://github.com/shcheglovnd/FreshRSS-xExtension-XProfiles/settings/secrets/actions).
+To retry a failure with diagnostics still available, choose **Run workflow** on the repair
+workflow and enter the failed scheduled run's ID. Enable **historical_replay** to test
+against the parser at the failed revision and download the verified patch from the run.
+
 ## License
 
 [MIT](LICENSE)

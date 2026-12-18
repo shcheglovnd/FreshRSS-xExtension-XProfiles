@@ -1,0 +1,166 @@
+name: Repair X Profiles parser
+
+on:
+  workflow_run:
+    workflows: [Feed checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Failed scheduled Feed checks run ID
+        required: true
+        type: string
+      historical_replay:
+        description: Test on the failed revision and save the patch as an artifact
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: xprofiles-parser-repair
+  cancel-in-progress: false
+
+env:
+  FAILED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+  HISTORICAL_REPLAY: ${{ inputs.historical_replay || false }}
+  REPAIR_BRANCH_PREFIX: automation/xprofiles-parser-
+
+jobs:
+  repair:
+    name: Reproduce and verify repair
+    if: >-
+      github.repository == 'shcheglovnd/FreshRSS-xExtension-XProfiles' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.repair.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the failed live check's diagnostics
+        id: diagnostics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$FAILED_RUN_ID" =~ ^[0-9]+$ ]]
+          run_api="repos/$GITHUB_REPOSITORY/actions/runs/$FAILED_RUN_ID"
+          run=$(gh api "$run_api")
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/checks.yml" and .head_repository.full_name == $repo and
+            .head_branch == "main" and .event == "schedule" and .conclusion == "failure"
+          ' <<< "$run" > /dev/null; then
+            echo "Only failed scheduled Feed checks on this repository's main branch qualify."
+            exit 0
+          fi
+          attempt=$(jq -er '.run_attempt' <<< "$run")
+          jobs=$(gh api "$run_api/attempts/$attempt/jobs")
+          if ! jq -e '
+            any(.jobs[]; .name == "Live X profiles on minis" and
+              any(.steps[]; .name == "Check live X profiles" and .conclusion == "failure"))
+          ' <<< "$jobs" > /dev/null; then
+            echo "The live X profile check did not fail."
+            exit 0
+          fi
+          open_repairs=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --json headRefName,url)
+          if [[ "$HISTORICAL_REPLAY" != "true" ]] && jq -e --arg prefix "$REPAIR_BRANCH_PREFIX" \
+            'any(.[]; .headRefName | startswith($prefix))' <<< "$open_repairs" > /dev/null; then
+            echo "A parser repair PR is already open."
+            exit 0
+          fi
+          archives=$(gh api "$run_api/artifacts" --jq '.artifacts[] | select(.name == "live-check-diagnostics" and (.expired | not)) | .id')
+          if [[ -z "$archives" ]]; then
+            echo "No live-check diagnostics are available."
+            exit 0
+          fi
+          gh run download "$FAILED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name live-check-diagnostics \
+            --dir "$RUNNER_TEMP/xprofiles-diagnostics"
+          echo "head_sha=$(jq -er '.head_sha' <<< "$run")" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.diagnostics.outputs.ready == 'true' && inputs.historical_replay
+        with:
+          ref: ${{ steps.diagnostics.outputs.head_sha }}
+          path: failed-revision
+          persist-credentials: false
+
+      - name: Load FreshRSS test image
+        if: steps.diagnostics.outputs.ready == 'true'
+        run: docker pull freshrss/freshrss:1.30.0
+
+      - name: Generate patch with Gemini and test it offline
+        if: steps.diagnostics.outputs.ready == 'true'
+        id: repair
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [[ "$HISTORICAL_REPLAY" == "true" ]]; then
+            cd failed-revision
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/repair_xprofiles.py" "$RUNNER_TEMP/xprofiles-diagnostics" "$RUNNER_TEMP/repair.patch"
+          if [[ -s "$RUNNER_TEMP/repair.patch" ]]; then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.repair.outputs.verified == 'true'
+        with:
+          name: verified-parser-patch
+          path: ${{ runner.temp }}/repair.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    name: Open draft repair PR
+    needs: repair
+    if: needs.repair.outputs.verified == 'true' && !inputs.historical_replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-parser-patch
+          path: ${{ runner.temp }}/verified-parser-patch
+
+      - name: Publish verified changes for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote_main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$remote_main" != "$GITHUB_SHA" ]]; then
+            echo "Main advanced during testing. Replay the failed run against the new revision."
+            exit 0
+          fi
+          git apply --index "$RUNNER_TEMP/verified-parser-patch/repair.patch"
+          git diff --cached --check
+          git diff --cached --exit-code -- . ':(exclude)lib/XProfilesPage.php' ':(exclude)tests/parser.php'
+          branch="$REPAIR_BRANCH_PREFIX$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Repair X profile timeline parsing'
+          git push origin "HEAD:refs/heads/$branch"
+          {
+            echo "Gemini Helium proposed this repair after the [scheduled live check failed]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$FAILED_RUN_ID)."
+            echo
+            echo "The original and updated regression suites passed. The saved X responses produced valid RSS offline."
+          } > "$RUNNER_TEMP/repair-pr.md"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --draft \
+            --title 'Repair X profile timeline parsing' --body-file "$RUNNER_TEMP/repair-pr.md"
