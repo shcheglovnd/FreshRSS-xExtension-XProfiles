@@ -110,13 +110,14 @@ runs every day at **13:23 UTC**, on pushes to `main`, and manually through **Run
 It checks the real logged-out pages for **deepseek_ai** and **Meta**. Each must produce at least
 one post with content, author, a valid URL and date, and
 valid RSS. No recent-post cutoff is used, so quiet accounts do not trigger false alarms.
-Failed requests or parsing checks are retried twice. On failure, the run saves public profile
-pages, response metadata and generated RSS as diagnostic artifacts for 7 days.
+Failed requests are retried twice. Captured public profile pages and response metadata are
+available as diagnostic artifacts for 7 days.
 
 Offline regression checks run in the FreshRSS 1.30.0 image on GitHub-hosted runners, including
-on pull requests. X challenges GitHub-hosted IP addresses, so live requests run on the dedicated
-`xprofiles-live` runner on minis. GitHub still schedules the job and records its results. That
-runner is isolated in a container without access to the host's files or Docker socket. Live jobs
+on pull requests. X challenges GitHub-hosted IP addresses, so the dedicated
+`xprofiles-live` runner on minis captures the pages. GitHub-hosted runners parse and validate
+the saved responses in a container with networking disabled. The minis runner is isolated in
+a container without access to the host's files or Docker socket. Capture jobs
 accept only this repository's `main` branch on pushes, schedules and manual dispatches; a runner
 hook also rejects other events and refs before steps run. All external contributors require
 approval before their workflows can run.
@@ -134,15 +135,16 @@ after 60 days without repository activity; see the
 
 After a failed scheduled live check, [Repair X Profiles parser](https://github.com/shcheglovnd/FreshRSS-xExtension-XProfiles/actions/workflows/repair.yml)
 replays the saved pages against the current parser. If a response with public posts still
-fails, Gemini Helium proposes a parser change and a synthetic regression test. A draft PR
-is created after the original and updated test suites and saved-page replays pass. The
-repair job skips runs while a repair PR is open.
+fails, Gemini Helium proposes a parser change and a synthetic regression test. The workflow
+requires passing results for fresh captures from both monitored profiles and the original and
+updated regression suites. It then bumps the patch version, updates the changelog, and
+publishes the tested commit on `main` as a GitHub release.
 
 To enable model access, add `GEMINI_API_KEY` as a repository secret under
 [Settings → Secrets and variables → Actions](https://github.com/shcheglovnd/FreshRSS-xExtension-XProfiles/settings/secrets/actions).
 To retry a failure with diagnostics still available, choose **Run workflow** on the repair
-workflow and enter the failed scheduled run's ID. Enable **historical_replay** to test
-against the parser at the failed revision and download the verified patch from the run.
+workflow and enter the failed scheduled run's ID. Enable **historical_replay** to validate
+the patch and prepare a release locally in the workflow using the failed revision.
 
 ## License
 

@@ -1,5 +1,6 @@
 """Propose an X Profiles parser patch from the live check's saved responses."""
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from urllib.request import Request, urlopen
 MODEL = "gemini-helium"
 IMAGE = "freshrss/freshrss:1.30.0"
 FILES = {"parser": "lib/XProfilesPage.php", "regression": "tests/parser.php"}
+LIVE_PROFILES = {"Meta", "deepseek_ai"}
 INSTRUCTIONS = """Repair the FreshRSS X Profiles parser for the supplied failing pages.
 Return the complete PHP source for lib/XProfilesPage.php and tests/parser.php.
 Keep the change small and preserve all existing regression checks and formats.
@@ -39,13 +41,17 @@ def php(workspace, diagnostics, *args):
     )
 
 
-def saved_pages(diagnostics):
+def saved_pages(diagnostics, earliest=None):
     for metadata in sorted(diagnostics.glob("*-attempt-*.json"), reverse=True):
         name = re.fullmatch(r"([A-Za-z0-9_]{1,15})-attempt-[1-3]", metadata.stem)
         if not name or metadata.is_symlink() or metadata.stat().st_size > 4096:
             continue
         profile = name[1]
         details = json.loads(metadata.read_bytes())
+        if earliest is not None:
+            captured_at = datetime.fromisoformat(details["checked_at"])
+            if captured_at < earliest:
+                continue
         page = metadata.with_suffix(".html")
         if (
             details.get("status") != 200
@@ -143,10 +149,11 @@ def verify(trial, diagnostics, replays, files, source):
             raise ValueError(f"{label} failed:\n{(result.stdout + result.stderr)[-1800:]}")
 
 
-def repair(workspace, diagnostics, patch):
+def repair(workspace, diagnostics, patch, historical=False):
     replays = []
     examples = {}
-    for profile, page, html in saved_pages(diagnostics):
+    earliest = None if historical else datetime.now(timezone.utc) - timedelta(hours=2)
+    for profile, page, html in saved_pages(diagnostics, earliest):
         result = php(workspace, diagnostics, "tests/live.php", "--file", f"/diagnostics/{page}", profile)
         if result.returncode != 0 and f"@{profile} attempt 1/1:" not in result.stderr:
             raise SystemExit(f"Could not replay {page} in the test container.")
@@ -158,6 +165,8 @@ def repair(workspace, diagnostics, patch):
     if not examples:
         print("No saved profile with public posts fails on this revision.")
         return
+    if not historical and not LIVE_PROFILES.issubset(profile for profile, _ in replays):
+        raise SystemExit("Releasing a fix requires a current capture with public posts from both live profiles.")
 
     print(f"Reproduced parser failures for {len(examples)} profiles.", flush=True)
     api_key = os.environ.get("GEMINI_API_KEY")
@@ -193,4 +202,7 @@ def repair(workspace, diagnostics, patch):
 
 
 if __name__ == "__main__":
-    repair(Path.cwd(), Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    repair(
+        Path.cwd(), Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(),
+        historical=os.environ.get("HISTORICAL_REPLAY") == "true",
+    )

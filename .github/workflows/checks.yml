@@ -24,12 +24,13 @@ jobs:
       - name: Offline parser and RSS regression checks
         run: >-
           docker run --rm
+          --network none --read-only --cap-drop ALL --security-opt no-new-privileges
           --user "$(id -u):$(id -g)"
-          --volume "$PWD:/work" --workdir /work
+          --volume "$PWD:/work:ro" --workdir /work
           --entrypoint php freshrss/freshrss:1.30.0 tests/parser.php
 
-  live:
-    name: Live X profiles on minis
+  capture:
+    name: Capture live X profiles on minis
     needs: regression
     # The live runner accepts only this repository's trusted main branch, never PRs or forks.
     if: >-
@@ -46,16 +47,40 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check live X profiles
+      - name: Fetch X profile pages
         env:
           XPROFILES_DIAGNOSTICS_DIR: artifacts/live-check
-        run: php tests/live.php
+        run: php tests/live.php --capture
 
-      - name: Save failed live-check diagnostics
-        if: failure()
+      - name: Save live-check diagnostics
+        if: success() || failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-check-diagnostics
           path: artifacts/live-check/
           if-no-files-found: ignore
           retention-days: 7
+
+  live:
+    name: Validate live X profiles
+    needs: capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: live-check-diagnostics
+          path: ${{ runner.temp }}/xprofiles-diagnostics
+
+      - name: Check live X profiles
+        run: >-
+          docker run --rm
+          --network none --read-only --cap-drop ALL --security-opt no-new-privileges
+          --user "$(id -u):$(id -g)"
+          --volume "$PWD:/work:ro" --workdir /work
+          --volume "$RUNNER_TEMP/xprofiles-diagnostics:/diagnostics:ro"
+          --entrypoint php freshrss/freshrss:1.30.0 tests/live.php --captures /diagnostics

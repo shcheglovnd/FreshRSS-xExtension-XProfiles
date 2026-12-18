@@ -2,9 +2,7 @@
 
 declare(strict_types=1);
 
-/** Daily live check; also accepts --file <saved-page.html> <profile> for offline diagnosis. */
-require dirname(__DIR__) . '/lib/XProfilesPage.php';
-require dirname(__DIR__) . '/lib/XProfilesRss.php';
+/** Daily live check, raw capture, and offline replay. */
 
 ini_set('pcre.backtrack_limit', '10000');
 libxml_use_internal_errors(true);
@@ -40,8 +38,19 @@ function validateFeed(string $html, string $profile, ?string $diagnostics, strin
 }
 
 $args = array_slice($argv, 1);
+$captureOnly = ($args[0] ?? '') === '--capture';
+$captures = null;
 $savedPage = null;
-if (($args[0] ?? '') === '--file') {
+if ($captureOnly) {
+	array_shift($args);
+} elseif (($args[0] ?? '') === '--captures') {
+	if (count($args) !== 2 || !is_dir($args[1])) {
+		fwrite(STDERR, "usage: php tests/live.php --captures <directory>\n");
+		exit(2);
+	}
+	$captures = $args[1];
+	$args = [];
+} elseif (($args[0] ?? '') === '--file') {
 	if (count($args) !== 3 || !is_file($args[1])) {
 		fwrite(STDERR, "usage: php tests/live.php --file <saved-page.html> <profile>\n");
 		exit(2);
@@ -49,15 +58,24 @@ if (($args[0] ?? '') === '--file') {
 	$savedPage = $args[1];
 	$args = [$args[2]];
 }
+if (!$captureOnly) {
+	require dirname(__DIR__) . '/lib/XProfilesPage.php';
+	require dirname(__DIR__) . '/lib/XProfilesRss.php';
+}
 $profiles = array_values(array_unique($args === [] ? ['deepseek_ai', 'Meta'] : $args));
 foreach ($profiles as $profile) {
-	if (preg_match('/^' . XProfilesPage::USER_PATTERN . '$/', $profile) !== 1) {
+	$pattern = $captureOnly ? '[A-Za-z0-9_]{1,15}' : XProfilesPage::USER_PATTERN;
+	if (preg_match('/^' . $pattern . '$/D', $profile) !== 1) {
 		fwrite(STDERR, "Invalid profile name\n");
 		exit(2);
 	}
 }
 $directory = getenv('XPROFILES_DIAGNOSTICS_DIR');
 $diagnostics = is_string($directory) && $directory !== '' ? $directory : null;
+if ($captureOnly && $diagnostics === null) {
+	fwrite(STDERR, "Set XPROFILES_DIAGNOSTICS_DIR to save captured responses\n");
+	exit(2);
+}
 if ($diagnostics !== null && !is_dir($diagnostics) && !mkdir($diagnostics, 0775, true)) {
 	fwrite(STDERR, "Cannot create diagnostics directory\n");
 	exit(2);
@@ -66,13 +84,25 @@ if ($diagnostics !== null && !is_dir($diagnostics) && !mkdir($diagnostics, 0775,
 $failed = false;
 $summary = "## Live X profile checks\n\n| Profile | Result |\n| --- | --- |\n";
 foreach ($profiles as $profile) {
-	$url = XProfilesPage::profileUrl($profile);
-	$attempts = $savedPage === null ? 3 : 1;
+	$url = 'https://x.com/' . $profile;
+	$attempts = $savedPage === null && $captures === null ? 3 : 1;
 	for ($attempt = 1; $attempt <= $attempts; $attempt++) {
 		try {
 			$prefix = $profile . '-attempt-' . $attempt;
 			if ($savedPage !== null) {
 				$html = (string)file_get_contents($savedPage);
+			} elseif ($captures !== null) {
+				$html = '';
+				foreach (array_reverse(glob($captures . '/' . $profile . '-attempt-*.json') ?: []) as $metadata) {
+					$info = json_decode((string)file_get_contents($metadata), true);
+					if (($info['status'] ?? 0) === 200) {
+						$html = (string)file_get_contents(substr($metadata, 0, -5) . '.html');
+						break;
+					}
+				}
+				if ($html === '') {
+					throw new RuntimeException('No successful HTTP capture for this profile');
+				}
 			} else {
 				$curl = curl_init($url);
 				curl_setopt_array($curl, [
@@ -103,6 +133,11 @@ foreach ($profiles as $profile) {
 				if ($body === false || $info['http_code'] !== 200 || $html === '') {
 					throw new RuntimeException('Fetch failed: HTTP ' . $info['http_code'] . ($error !== '' ? ', ' . $error : ''));
 				}
+			}
+			if ($captureOnly) {
+				echo "Captured @$profile: " . strlen($html) . " bytes\n";
+				$summary .= "| [@$profile]($url) | Captured |\n";
+				break;
 			}
 			$count = validateFeed($html, $profile, $diagnostics, $prefix);
 			echo "PASS @$profile: $count posts, valid dates and RSS\n";
