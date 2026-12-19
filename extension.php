@@ -19,6 +19,10 @@ final class XProfilesExtension extends Minz_Extension {
 	/** A guest token is reused for this long, in seconds, like the web app does within a visit. */
 	private const GUEST_TOKEN_LIFETIME = 3 * 3600;
 	private const GUEST_TOKEN_FILE = 'guest-token.json';
+	/** The web app's bearer token, query ID and variables last read from x.com's scripts. */
+	private const WEB_APP_FILE = 'web-app.json';
+	/** x.com's scripts are read again at most this often, in seconds, when X rejects the query. */
+	private const DISCOVERY_INTERVAL = 3600;
 
 	/** First path segments on x.com that are not profiles. */
 	private const RESERVED = ['about', 'account', 'bookmarks', 'communities', 'compose', 'download', 'explore', 'grok', 'hashtag', 'home',
@@ -111,44 +115,92 @@ final class XProfilesExtension extends Minz_Extension {
 	private function readApi(string $user, FreshRSS_Feed $feed): ?array {
 		$curlOptions = $feed->curlOptions() + FreshRSS_Context::systemConf()->curl_options;
 		$timeout = $feed->attributeInt('timeout') ?: 20;
-		$url = XProfilesApi::timelineUrl($user);
-		$response = ['status' => 0, 'body' => '', 'error' => ''];
-		foreach ([false, true] as $renew) {
-			$token = $this->guestToken($renew, $curlOptions, $timeout);
-			if ($token === '') {
-				throw new FreshRSS_Feed_Exception(_t('ext.x_profiles.error.fetch', XProfilesApi::GUEST_TOKEN_URL, 'no guest token'));
-			}
-			$response = XProfilesApi::request($url, $token, false, $curlOptions, $timeout);
-			// An expired or overused guest token: 401, 403 or 429; a new one is tried once
-			if (!in_array($response['status'], [401, 403, 429], true)) {
+		$app = $this->webApp(false, $curlOptions, $timeout) ?? XProfilesApi::builtIn();
+		$renewToken = false;
+		$rediscovered = false;
+		while (true) {
+			$token = $this->guestToken($renewToken, $app['bearer'], $curlOptions, $timeout);
+			$url = XProfilesApi::timelineUrl($user, 20, $app);
+			$response = $token === '' ? ['status' => 0, 'body' => '', 'error' => 'no guest token']
+				: XProfilesApi::request($url, $token, false, $curlOptions, $timeout, $app['bearer']);
+			$status = $response['status'];
+			if ($status === 200) {
 				break;
 			}
-		}
-		if ($response['status'] !== 200) {
-			throw new FreshRSS_Feed_Exception(_t('ext.x_profiles.error.fetch', $url,
-				$response['status'] > 0 ? 'HTTP ' . $response['status'] : ($response['error'] !== '' ? $response['error'] : '?')), $response['status']);
+			// An expired or overused guest token: a new one is tried once
+			if (!$renewToken && in_array($status, [401, 403, 429], true)) {
+				$renewToken = true;
+				continue;
+			}
+			// X has replaced the query (404 Query not found), its variables (422) or the bearer token (no guest token):
+			// the current ones are read from x.com's scripts
+			if (!$rediscovered && ($token === '' || in_array($status, [400, 401, 403, 404, 422], true))) {
+				$rediscovered = true;
+				$found = $this->webApp(true, $curlOptions, $timeout);
+				if ($found !== null && $found !== $app) {
+					$app = $found;
+					$renewToken = true;
+					continue;
+				}
+			}
+			throw new FreshRSS_Feed_Exception(_t('ext.x_profiles.error.fetch', $token === '' ? XProfilesApi::GUEST_TOKEN_URL : $url,
+				$status > 0 ? 'HTTP ' . $status : ($response['error'] !== '' ? $response['error'] : '?')), $status);
 		}
 		return XProfilesPage::parseApi($response['body'], $user, $this->labels());
+	}
+
+	/**
+	 * The web app's bearer token, query ID and variables: those last read from x.com's scripts, otherwise the built-in
+	 * ones; with $rediscover, those read from x.com's scripts now, or null when they cannot be read or were just read.
+	 * @param array<int,mixed> $curlOptions
+	 * @return array{bearer:string,queryId:string,variables:list<string>}|null
+	 */
+	private function webApp(bool $rediscover, array $curlOptions, int $timeout): ?array {
+		$file = $this->getExtensionUserPath() . '/' . self::WEB_APP_FILE;
+		$saved = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+		$saved = is_array($saved) ? $saved : [];
+		$app = XProfilesApi::webApp($saved['app'] ?? null);
+		if (!$rediscover) {
+			return $app;
+		}
+		$checked = $saved['checked'] ?? 0;
+		if (is_int($checked) && time() - $checked < self::DISCOVERY_INTERVAL) {
+			// Read recently: when it was found then, it is already in use
+			return null;
+		}
+		$found = XProfilesApi::discover($curlOptions, $timeout);
+		if (!is_dir(dirname($file))) {
+			@mkdir(dirname($file), 0770, true);
+		}
+		@file_put_contents($file, json_encode(['app' => $found ?? $app, 'checked' => time()]), LOCK_EX);
+		if ($found === null) {
+			Minz_Log::warning('X Profiles: could not read the web app’s query from x.com’s scripts');
+		} elseif ($found !== $app) {
+			Minz_Log::notice('X Profiles: X’s web app now uses query ' . $found['queryId']);
+		}
+		return $found;
 	}
 
 	/**
 	 * A guest token for X's web API: the one saved in this user's extension data while it is fresh, otherwise a new one.
 	 * @param array<int,mixed> $curlOptions
 	 */
-	private function guestToken(bool $renew, array $curlOptions, int $timeout): string {
+	private function guestToken(bool $renew, string $bearer, array $curlOptions, int $timeout): string {
 		$file = $this->getExtensionUserPath() . '/' . self::GUEST_TOKEN_FILE;
 		$saved = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+		// A token belongs to the bearer token it was got with
+		$key = substr(hash('sha256', $bearer), 0, 16);
 		if (!$renew && is_array($saved) && is_string($saved['token'] ?? null) && is_int($saved['time'] ?? null)
-			&& time() - $saved['time'] < self::GUEST_TOKEN_LIFETIME) {
+			&& ($saved['bearer'] ?? $key) === $key && time() - $saved['time'] < self::GUEST_TOKEN_LIFETIME) {
 			return $saved['token'];
 		}
-		$response = XProfilesApi::request(XProfilesApi::GUEST_TOKEN_URL, '', true, $curlOptions, $timeout);
+		$response = XProfilesApi::request(XProfilesApi::GUEST_TOKEN_URL, '', true, $curlOptions, $timeout, $bearer);
 		$token = XProfilesApi::guestToken($response['body']);
 		if ($token !== '') {
 			if (!is_dir(dirname($file))) {
 				@mkdir(dirname($file), 0770, true);
 			}
-			@file_put_contents($file, json_encode(['token' => $token, 'time' => time()]), LOCK_EX);
+			@file_put_contents($file, json_encode(['token' => $token, 'time' => time(), 'bearer' => $key]), LOCK_EX);
 		}
 		return $token;
 	}

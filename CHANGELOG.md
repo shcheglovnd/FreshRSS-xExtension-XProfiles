@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7 — 2026-12-18
+
+* No more hand updates when X changes its web app: when X rejects the timeline query (a new query ID, new required variables or a new bearer token), the extension reads the current ones from x.com’s scripts the way a browser loads them, keeps them, and retries. It checks the scripts at most once an hour and usually needs about 30 small files (1–2 s).
+* Built-in query ID updated to the one x.com uses now.
+* The live check reads x.com’s scripts on every run and reports when the query differs from the built-in one, so a change in how X ships its scripts is noticed before the built-in ID stops working.
+
 ## 0.1.6 — 2026-12-18
 
 * Fixed: since the afternoon of 2026-12-18, every profile reported “no posts found”. X now serves logged-out profile pages without their posts (`"isSsrDisabled":true`) and lets the browser load them. When the page has no posts, the extension now reads them from X’s web API the way x.com does for logged-out visitors: a guest token (reused for 3 hours) and the `UserOriginalsTimeline` query. Same posts, links and IDs as before, so no duplicates.

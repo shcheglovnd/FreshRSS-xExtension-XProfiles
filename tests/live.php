@@ -85,6 +85,26 @@ if ($diagnostics !== null && !is_dir($diagnostics) && !mkdir($diagnostics, 0775,
 
 $failed = false;
 $summary = "## Live X profile checks\n\n| Profile | Result |\n| --- | --- |\n";
+// Like the extension when X rejects the query: read the web app's current query from x.com's scripts
+$app = null;
+if ($savedPage === null && $captures === null) {
+	$app = XProfilesApi::discover();
+	if ($app === null) {
+		$failed = true;
+		$message = 'Could not read the web app\'s bearer token and timeline query from x.com\'s scripts';
+		fwrite(STDERR, $message . "\n");
+		$summary .= "| x.com scripts | Failed: $message |\n";
+		if (getenv('GITHUB_ACTIONS') === 'true') {
+			echo '::error title=X web app discovery failed::' . $message . "\n";
+		}
+	} else {
+		$builtIn = XProfilesApi::builtIn();
+		echo 'x.com scripts: query ' . $app['queryId'] . ($app['queryId'] === $builtIn['queryId'] ? ' (built in)' : ' (built in: ' . $builtIn['queryId'] . ')')
+			. ', ' . count($app['variables']) . ' variables' . ($app['variables'] === $builtIn['variables'] ? '' : ' (changed)')
+			. ', bearer token ' . ($app['bearer'] === $builtIn['bearer'] ? 'unchanged' : 'changed') . "\n";
+		$summary .= '| x.com scripts | Query ' . $app['queryId'] . ($app === $builtIn ? ', as built in' : ', differs from the built-in one') . " |\n";
+	}
+}
 foreach ($profiles as $profile) {
 	$url = 'https://x.com/' . $profile;
 	$attempts = $savedPage === null && $captures === null ? 3 : 1;
@@ -141,8 +161,9 @@ foreach ($profiles as $profile) {
 			}
 			// Like the extension: when the page comes without posts, read them from X's web API
 			if ($savedPage === null && $captures === null && !str_contains($html, 'tweet_results')) {
-				$token = XProfilesApi::guestToken(XProfilesApi::request(XProfilesApi::GUEST_TOKEN_URL, '', true)['body']);
-				$api = $token === '' ? null : XProfilesApi::request(XProfilesApi::timelineUrl($profile), $token);
+				$bearer = ($app ?? XProfilesApi::builtIn())['bearer'];
+				$token = XProfilesApi::guestToken(XProfilesApi::request(XProfilesApi::GUEST_TOKEN_URL, '', true, [], 20, $bearer)['body']);
+				$api = $token === '' ? null : XProfilesApi::request(XProfilesApi::timelineUrl($profile, 20, $app), $token, false, [], 20, $bearer);
 				$apiJson = $api !== null && $api['status'] === 200 ? $api['body'] : '';
 				if ($diagnostics !== null && $api !== null) {
 					file_put_contents($diagnostics . '/' . $prefix . '.api.json', $api['body']);

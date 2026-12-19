@@ -92,8 +92,11 @@ All of them are stored as `https://x.com/Meta`.
   * When the page comes without posts (an empty, client-rendered page with `"isSsrDisabled":true`),
     `XProfilesApi` does what x.com’s web app does for logged-out visitors: it gets a guest token
     (kept for 3 hours) and requests the persisted GraphQL query `UserOriginalsTimeline`, whose answer
-    holds the same timeline. No account and no `x-client-transaction-id` header are needed. If X
-    replaces that query, its ID in `XProfilesApi` must be updated from X’s scripts.
+    holds the same timeline. No account and no `x-client-transaction-id` header are needed.
+  * When X rejects that request because it has replaced the query, its variables or the bearer
+    token, `XProfilesApi::discover()` reads the current ones from x.com’s scripts the way a browser
+    loads them (the page, its entry script, then the chunks loaded with profile pages), keeps them
+    in the user’s extension data and retries. The scripts are read at most once an hour.
   * `XProfilesRss` renders RSS 2.0, and the result is given to SimplePie as the feed body, so FreshRSS
     then handles it like any other feed.
 * `feed_before_insert` applies the refresh interval to newly added profiles.

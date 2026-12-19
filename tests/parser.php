@@ -90,10 +90,41 @@ check(XProfilesApi::guestToken('{"errors":[{"code":239}]}') === '', 'A refused g
 $timelineUrl = XProfilesApi::timelineUrl('example');
 parse_str((string)parse_url($timelineUrl, PHP_URL_QUERY), $query);
 $variables = json_decode(is_string($query['variables'] ?? null) ? $query['variables'] : '', true);
-check(str_starts_with($timelineUrl, 'https://api.x.com/graphql/' . XProfilesApi::TIMELINE_QUERY . '?')
+check(str_starts_with($timelineUrl, 'https://api.x.com/graphql/' . XProfilesApi::QUERY_ID . '/UserOriginalsTimeline?')
 	&& is_array($variables) && $variables['screenName'] === 'example'
 	&& $variables['__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider'] === false,
 	'The timeline request must name the profile as a logged-out visitor');
+// Reading the web app's bearer token, query and variables from x.com's scripts
+$base = 'https://abs.twimg.com/x-web/x-web/';
+check(XProfilesApi::scriptUrls('<link rel="modulepreload" href="' . $base . 'entry-client-logged-out-ce040b5a8833c.js" crossorigin>'
+	. '<link rel="stylesheet" href="' . $base . 'assets/styles-cb8549404fc0d.css">') === [$base . 'entry-client-logged-out-ce040b5a8833c.js'],
+	'The entry script must be found in x.com\'s page');
+check(XProfilesApi::imports('import{a as e}from"./assets/startup-c99064b86f113.js";const t=()=>import(`./assets/c35b64e70fd7e.js`);',
+	$base . 'entry-client-logged-out-ce040b5a8833c.js') === [$base . 'assets/startup-c99064b86f113.js', $base . 'assets/c35b64e70fd7e.js'],
+	'Imported scripts must be resolved against the importing script');
+$dynamic = 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/c0000000000a.js","assets/c0000000000b.js","assets/c0000000000c.js"])))=>i.map(i=>d[i]);'
+	. 'a=()=>H(()=>import(`./c0000000000a.js`),__vite__mapDeps([0]));scribe:{page:`profile`,section:`media`}},'
+	. 'b=()=>H(()=>import(`./c0000000000b.js`),__vite__mapDeps([1,2]))';
+check(XProfilesApi::chunks($dynamic, $base . 'assets/startup-dynamic-c28e48f80c93a.js')
+	=== [$base . 'assets/c0000000000b.js', $base . 'assets/c0000000000c.js', $base . 'assets/c0000000000a.js'],
+	'Chunks loaded with profile pages must be read first');
+$fakeBearer = str_repeat('A', 21) . str_repeat('x1%', 20);
+check(XProfilesApi::bearer('r.set(`Authorization`,`Bearer ' . $fakeBearer . '`)') === $fakeBearer, 'The bearer token must be found');
+check(XProfilesApi::bearer('`Bearer ${t}`') === '', 'A bearer template must not be taken for the token');
+$artifact = 'kind:`Operation`,name:`UserOriginalsTimeline`,selections:[]},params:{id:`euyfzbawyBZd7kR4CF-oCw`,metadata:{},'
+	. 'name:`UserOriginalsTimeline`,operationKind:`query`,text:null,providedVariables:{__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider:v,'
+	. '__relay_internal__pv__somethingnewrelayprovider:y}}}})();';
+$query = XProfilesApi::query($artifact);
+check($query === ['queryId' => 'euyfzbawyBZd7kR4CF-oCw', 'variables' => ['xclientsfeaturesappviewerisloggedin', 'somethingnew']],
+	'The query ID and its variables must be read from the compiled query');
+check(XProfilesApi::query(str_replace('UserOriginalsTimeline', 'UserTweets', $artifact)) === null, 'Other queries must not be taken');
+$app = XProfilesApi::webApp(['bearer' => $fakeBearer] + $query);
+parse_str((string)parse_url(XProfilesApi::timelineUrl('example', 20, $app), PHP_URL_QUERY), $query);
+$variables = json_decode(is_string($query['variables'] ?? null) ? $query['variables'] : '', true);
+check(is_array($variables) && $variables['__relay_internal__pv__somethingnewrelayprovider'] === false
+	&& !array_key_exists('__relay_internal__pv__timelineuserbioautotranslationrelayprovider', $variables),
+	'The timeline request must send the variables the discovered query requires');
+check(XProfilesApi::webApp(['bearer' => 'x y', 'queryId' => 'a', 'variables' => []]) === null, 'A malformed saved web app must be ignored');
 check(XProfilesPage::parse(str_replace('value:[]', 'value:(function(){throw new Error("executed")})()', page([])), 'example') === null,
 	'Unsupported JavaScript must never be evaluated');
 
