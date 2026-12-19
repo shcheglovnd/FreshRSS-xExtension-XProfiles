@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/lib/XProfilesPage.php';
 require dirname(__DIR__) . '/lib/XProfilesRss.php';
+require dirname(__DIR__) . '/lib/XProfilesApi.php';
 
 // Match FreshRSS's PCRE limit. Script bodies can be much larger than this.
 ini_set('pcre.backtrack_limit', '10000');
@@ -77,6 +78,22 @@ check(XProfilesPage::parse(page('{"data":null}'), 'example') === null, 'Missing 
 check(XProfilesPage::parse(page('null'), 'example') === null, 'Scalar JSON must fail cleanly');
 check(XProfilesPage::parse(page('"{}"'), 'example') === null, 'Nested strings must not be decoded recursively');
 check(XProfilesPage::parse('<html>Log in</html>', 'example') === null, 'Login pages must fail cleanly');
+
+// X's web API answers with the same timeline, as plain JSON
+check(XProfilesPage::parseApi(json_encode($currentPayload, JSON_THROW_ON_ERROR), 'example') === $object,
+	'The web API timeline must produce the same feed as the embedded one');
+check(XProfilesPage::parseApi('{"data":{"user_result_by_screen_name":{"result":{"__typename":"User","id":"VXNlcjox"}}}}', 'example') === null,
+	'A web API answer without a timeline must fail cleanly');
+check(XProfilesPage::parseApi('{broken', 'example') === null, 'Malformed web API JSON must fail cleanly');
+check(XProfilesApi::guestToken('{"guest_token":"2134073449470000000"}') === '2134073449470000000', 'Guest tokens must be read');
+check(XProfilesApi::guestToken('{"errors":[{"code":239}]}') === '', 'A refused guest token must read as none');
+$timelineUrl = XProfilesApi::timelineUrl('example');
+parse_str((string)parse_url($timelineUrl, PHP_URL_QUERY), $query);
+$variables = json_decode(is_string($query['variables'] ?? null) ? $query['variables'] : '', true);
+check(str_starts_with($timelineUrl, 'https://api.x.com/graphql/' . XProfilesApi::TIMELINE_QUERY . '?')
+	&& is_array($variables) && $variables['screenName'] === 'example'
+	&& $variables['__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider'] === false,
+	'The timeline request must name the profile as a logged-out visitor');
 check(XProfilesPage::parse(str_replace('value:[]', 'value:(function(){throw new Error("executed")})()', page([])), 'example') === null,
 	'Unsupported JavaScript must never be evaluated');
 

@@ -8,12 +8,17 @@ declare(strict_types=1);
  * A profile is subscribed to as https://x.com/<user>. X renders that page for logged-out visitors
  * with the latest original posts embedded; whenever FreshRSS loads such a feed, this extension
  * downloads the page, reads those posts ({@see XProfilesPage}) and hands SimplePie a ready RSS
- * document ({@see XProfilesRss}).
+ * document ({@see XProfilesRss}). When the page comes without them, the posts are read from X's web API
+ * the way x.com's own app does for logged-out visitors ({@see XProfilesApi}).
  */
 final class XProfilesExtension extends Minz_Extension {
 	/** Refresh intervals offered for new profiles, in minutes; 0 keeps the FreshRSS default. */
 	public const TTL_CHOICES = [0, 15, 30, 60, 120, 240, 480, 1440];
 	private const TTL_DEFAULT_MINUTES = 60;
+
+	/** A guest token is reused for this long, in seconds, like the web app does within a visit. */
+	private const GUEST_TOKEN_LIFETIME = 3 * 3600;
+	private const GUEST_TOKEN_FILE = 'guest-token.json';
 
 	/** First path segments on x.com that are not profiles. */
 	private const RESERVED = ['about', 'account', 'bookmarks', 'communities', 'compose', 'download', 'explore', 'grok', 'hashtag', 'home',
@@ -25,6 +30,7 @@ final class XProfilesExtension extends Minz_Extension {
 		parent::init();
 		require_once __DIR__ . '/lib/XProfilesPage.php';
 		require_once __DIR__ . '/lib/XProfilesRss.php';
+		require_once __DIR__ . '/lib/XProfilesApi.php';
 		$this->registerTranslates();
 		// Hook names as strings rather than Minz_HookType, to stay compatible with FreshRSS 1.28
 		$this->registerHook('check_url_before_add', [$this, 'checkUrlBeforeAdd']);
@@ -79,7 +85,7 @@ final class XProfilesExtension extends Minz_Extension {
 			throw new FreshRSS_Feed_Exception(_t('ext.x_profiles.error.fetch', $profileUrl,
 				$status > 0 ? 'HTTP ' . $status : (is_string($error) && $error !== '' ? $error : '?')), $status);
 		}
-		$data = XProfilesPage::parse($body, $user, $this->labels());
+		$data = XProfilesPage::parse($body, $user, $this->labels()) ?? $this->readApi($user, $feed);
 		if ($data === null) {
 			// Do not let FreshRSS’s cache serve this page again at the next refresh
 			$cache = $feed->cacheFilename($profileUrl);
@@ -94,6 +100,57 @@ final class XProfilesExtension extends Minz_Extension {
 		$response = (new \SimplePie\HTTP\RawTextResponse(XProfilesRss::build($data), $url))->with_header('content-type', 'application/rss+xml; charset=UTF-8');
 		$file = \SimplePie\File::fromResponse($response);
 		$simplePie->set_file($file);
+	}
+
+	/**
+	 * The posts of a profile from X's web API, or null when it has none to show.
+	 * @return array{title:string,description:string,image:string,link:string,
+	 *   posts:list<array{link:string,title:string,author:string,date:int,html:string,image:string}>}|null
+	 * @throws FreshRSS_Feed_Exception when X does not answer
+	 */
+	private function readApi(string $user, FreshRSS_Feed $feed): ?array {
+		$curlOptions = $feed->curlOptions() + FreshRSS_Context::systemConf()->curl_options;
+		$timeout = $feed->attributeInt('timeout') ?: 20;
+		$url = XProfilesApi::timelineUrl($user);
+		$response = ['status' => 0, 'body' => '', 'error' => ''];
+		foreach ([false, true] as $renew) {
+			$token = $this->guestToken($renew, $curlOptions, $timeout);
+			if ($token === '') {
+				throw new FreshRSS_Feed_Exception(_t('ext.x_profiles.error.fetch', XProfilesApi::GUEST_TOKEN_URL, 'no guest token'));
+			}
+			$response = XProfilesApi::request($url, $token, false, $curlOptions, $timeout);
+			// An expired or overused guest token: 401, 403 or 429; a new one is tried once
+			if (!in_array($response['status'], [401, 403, 429], true)) {
+				break;
+			}
+		}
+		if ($response['status'] !== 200) {
+			throw new FreshRSS_Feed_Exception(_t('ext.x_profiles.error.fetch', $url,
+				$response['status'] > 0 ? 'HTTP ' . $response['status'] : ($response['error'] !== '' ? $response['error'] : '?')), $response['status']);
+		}
+		return XProfilesPage::parseApi($response['body'], $user, $this->labels());
+	}
+
+	/**
+	 * A guest token for X's web API: the one saved in this user's extension data while it is fresh, otherwise a new one.
+	 * @param array<int,mixed> $curlOptions
+	 */
+	private function guestToken(bool $renew, array $curlOptions, int $timeout): string {
+		$file = $this->getExtensionUserPath() . '/' . self::GUEST_TOKEN_FILE;
+		$saved = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+		if (!$renew && is_array($saved) && is_string($saved['token'] ?? null) && is_int($saved['time'] ?? null)
+			&& time() - $saved['time'] < self::GUEST_TOKEN_LIFETIME) {
+			return $saved['token'];
+		}
+		$response = XProfilesApi::request(XProfilesApi::GUEST_TOKEN_URL, '', true, $curlOptions, $timeout);
+		$token = XProfilesApi::guestToken($response['body']);
+		if ($token !== '') {
+			if (!is_dir(dirname($file))) {
+				@mkdir(dirname($file), 0770, true);
+			}
+			@file_put_contents($file, json_encode(['token' => $token, 'time' => time()]), LOCK_EX);
+		}
+		return $token;
 	}
 
 	/**

@@ -6,7 +6,9 @@ RSS-Bridge or other proxy, no X account, no API keys. Paste a profile link into 
 X renders every public profile page (`https://x.com/<user>`) for logged-out visitors on its server,
 and embeds the data of the latest posts in the page. Whenever FreshRSS refreshes such a
 subscription, this extension downloads that page, decodes the embedded posts, and hands FreshRSS
-a proper RSS document built from them.
+a proper RSS document built from them. When X serves the page without its posts (it often does since
+December 2026), the extension reads them from X’s web API with a guest token, as x.com does in your
+browser.
 
 ## Why
 
@@ -87,6 +89,11 @@ All of them are stored as `https://x.com/Meta`.
     [seroval](https://github.com/lxsmnsyc/seroval) as a JavaScript literal.
     `XProfilesPage` decodes it with a small strict reader: no `eval`, and anything unexpected fails
     cleanly. Both embedded objects and JSON strings in `Result.Ok.value` are supported.
+  * When the page comes without posts (an empty, client-rendered page with `"isSsrDisabled":true`),
+    `XProfilesApi` does what x.com’s web app does for logged-out visitors: it gets a guest token
+    (kept for 3 hours) and requests the persisted GraphQL query `UserOriginalsTimeline`, whose answer
+    holds the same timeline. No account and no `x-client-transaction-id` header are needed. If X
+    replaces that query, its ID in `XProfilesApi` must be updated from X’s scripts.
   * `XProfilesRss` renders RSS 2.0, and the result is given to SimplePie as the feed body, so FreshRSS
     then handles it like any other feed.
 * `feed_before_insert` applies the refresh interval to newly added profiles.

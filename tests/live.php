@@ -8,8 +8,9 @@ ini_set('pcre.backtrack_limit', '10000');
 libxml_use_internal_errors(true);
 
 /** Check that a page produces usable posts, rather than merely parsing without an exception. */
-function validateFeed(string $html, string $profile, ?string $diagnostics, string $prefix): int {
-	$data = XProfilesPage::parse($html, $profile);
+function validateFeed(string $html, string $profile, ?string $diagnostics, string $prefix, string $apiJson = ''): int {
+	// The page, or else X's web API, as the extension reads them
+	$data = XProfilesPage::parse($html, $profile) ?? ($apiJson !== '' ? XProfilesPage::parseApi($apiJson, $profile) : null);
 	if ($data === null) {
 		throw new RuntimeException('No embedded timeline found; X may have changed the page or blocked the request');
 	}
@@ -62,6 +63,7 @@ if (!$captureOnly) {
 	require dirname(__DIR__) . '/lib/XProfilesPage.php';
 	require dirname(__DIR__) . '/lib/XProfilesRss.php';
 }
+require dirname(__DIR__) . '/lib/XProfilesApi.php';
 $profiles = array_values(array_unique($args === [] ? ['deepseek_ai', 'Meta'] : $args));
 foreach ($profiles as $profile) {
 	$pattern = $captureOnly ? '[A-Za-z0-9_]{1,15}' : XProfilesPage::USER_PATTERN;
@@ -89,6 +91,7 @@ foreach ($profiles as $profile) {
 	for ($attempt = 1; $attempt <= $attempts; $attempt++) {
 		try {
 			$prefix = $profile . '-attempt-' . $attempt;
+			$apiJson = '';
 			if ($savedPage !== null) {
 				$html = (string)file_get_contents($savedPage);
 			} elseif ($captures !== null) {
@@ -97,6 +100,8 @@ foreach ($profiles as $profile) {
 					$info = json_decode((string)file_get_contents($metadata), true);
 					if (($info['status'] ?? 0) === 200) {
 						$html = (string)file_get_contents(substr($metadata, 0, -5) . '.html');
+						$apiFile = substr($metadata, 0, -5) . '.api.json';
+						$apiJson = is_file($apiFile) ? (string)file_get_contents($apiFile) : '';
 						break;
 					}
 				}
@@ -134,15 +139,29 @@ foreach ($profiles as $profile) {
 					throw new RuntimeException('Fetch failed: HTTP ' . $info['http_code'] . ($error !== '' ? ', ' . $error : ''));
 				}
 			}
+			// Like the extension: when the page comes without posts, read them from X's web API
+			if ($savedPage === null && $captures === null && !str_contains($html, 'tweet_results')) {
+				$token = XProfilesApi::guestToken(XProfilesApi::request(XProfilesApi::GUEST_TOKEN_URL, '', true)['body']);
+				$api = $token === '' ? null : XProfilesApi::request(XProfilesApi::timelineUrl($profile), $token);
+				$apiJson = $api !== null && $api['status'] === 200 ? $api['body'] : '';
+				if ($diagnostics !== null && $api !== null) {
+					file_put_contents($diagnostics . '/' . $prefix . '.api.json', $api['body']);
+				}
+				if ($apiJson === '') {
+					throw new RuntimeException('No posts in the page, and X\'s web API failed: '
+						. ($token === '' ? 'no guest token' : 'HTTP ' . ($api['status'] ?? 0)));
+				}
+			}
 			if ($captureOnly) {
-				if (stripos($html, '/' . $profile . '/status/') === false && !str_contains($html, 'tweet_results')) {
+				if (stripos($html, '/' . $profile . '/status/') === false && !str_contains($html, 'tweet_results')
+					&& !str_contains($apiJson, 'tweet_results')) {
 					throw new RuntimeException('The fetched page contains no timeline or post links');
 				}
-				echo "Captured @$profile: " . strlen($html) . " bytes\n";
+				echo "Captured @$profile: " . strlen($html) . ' bytes' . ($apiJson !== '' ? ', web API ' . strlen($apiJson) . ' bytes' : '') . "\n";
 				$summary .= "| [@$profile]($url) | Captured |\n";
 				break;
 			}
-			$count = validateFeed($html, $profile, $diagnostics, $prefix);
+			$count = validateFeed($html, $profile, $diagnostics, $prefix, $apiJson);
 			echo "PASS @$profile: $count posts, valid dates and RSS\n";
 			$summary .= "| [@$profile]($url) | Passed: $count posts |\n";
 			break;

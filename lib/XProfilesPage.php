@@ -58,6 +58,17 @@ final class XProfilesPage {
 	}
 
 	/**
+	 * Same as {@see parse()}, for X's GraphQL answer to the profile timeline query ({@see XProfilesApi}).
+	 * @param array<string,string> $labels overrides for {@see LABELS}
+	 * @return array{title:string,description:string,image:string,link:string,
+	 *   posts:list<array{link:string,title:string,author:string,date:int,html:string,image:string}>}|null
+	 */
+	public static function parseApi(string $json, string $user, array $labels = []): ?array {
+		$instructions = self::findTimeline(json_decode($json, true, self::MAX_DEPTH));
+		return $instructions === null ? null : (new self($labels))->timeline($instructions, $user);
+	}
+
+	/**
 	 * @return array{title:string,description:string,image:string,link:string,
 	 *   posts:list<array{link:string,title:string,author:string,date:int,html:string,image:string}>}|null
 	 */
@@ -82,10 +93,15 @@ final class XProfilesPage {
 				break;
 			}
 		}
-		if ($instructions === null) {
-			return null;
-		}
+		return $instructions === null ? null : $this->timeline($instructions, $user);
+	}
 
+	/**
+	 * @param array<mixed> $instructions
+	 * @return array{title:string,description:string,image:string,link:string,
+	 *   posts:list<array{link:string,title:string,author:string,date:int,html:string,image:string}>}
+	 */
+	private function timeline(array $instructions, string $user): array {
 		$tweets = [];
 		foreach ($instructions as $instruction) {
 			if (!is_array($instruction)) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 — 2026-12-18
+
+* Fixed: since the afternoon of 2026-12-18, every profile reported “no posts found”. X now serves logged-out profile pages without their posts (`"isSsrDisabled":true`) and lets the browser load them. When the page has no posts, the extension now reads them from X’s web API the way x.com does for logged-out visitors: a guest token (reused for 3 hours) and the `UserOriginalsTimeline` query. Same posts, links and IDs as before, so no duplicates.
+* The live check captures X’s web API answer as well when the page has no posts, and validates it.
+
 ## 0.1.5 — 2026-12-18
 
 * Fixed profile timelines that X now marks with numeric success kind `0` and embeds posts under `itemContent`. The previous result and entry formats are still supported.
